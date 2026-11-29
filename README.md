@@ -71,7 +71,6 @@ Runner écoute le micro 10 min après l'ouverture de session (ou la sortie de ve
 | Le raccourci du Bureau ne marche plus | Relance **`installer.bat`** : il répare le raccourci. |
 | Après une mise à jour de Python | Relance **`installer.bat`** : il réinstalle les bibliothèques. |
 | Gmail : « Gmail refuse ce mot de passe » | Google refuse le mot de passe du compte : page Infos, clique sur **Créer ›** à côté de la case et colle la clé obtenue (validation en deux étapes requise). Détail dans l'aide, partie Mails. |
-| Gmail : « connexion Google expirée » | Page Infos : **Se connecter avec Google** à nouveau. Si ça revient chaque semaine, ton projet Google est resté en statut « Test » : publie-le (voir l'aide, partie Mails). |
 | La voix ne parle pas, ou dit la phrase de secours | La voix neuronale a besoin d'Internet. Sans Internet, Runner utilise la voix de Windows. |
 
 ---
@@ -80,9 +79,14 @@ Runner écoute le micro 10 min après l'ouverture de session (ou la sortie de ve
 
 **Version :** affichée en bas du menu de la fenêtre de réglages. Les nouveautés de chaque version sont dans [`CHANGELOG.md`](CHANGELOG.md).
 
-**Mettre à jour :** télécharge la nouvelle version (page **Releases** du projet), remplace les fichiers du dossier de Runner par les nouveaux (tes réglages, dans `config.json`, sont gardés), puis lance `installer.bat`.
+**Mettre à jour :**
+1. Télécharge la nouvelle version : page **Releases** du projet, puis **Source code (zip)**.
+2. Décompresse-le : il contient un dossier `runner-x.y.z`. **Copie tout son contenu dans ton dossier Runner actuel**, en acceptant de remplacer les fichiers. Ne garde pas le nouveau dossier à part : les raccourcis et le lancement automatique pointent vers ton dossier actuel.
+3. Lance `installer.bat`, qui vérifie tout. La nouvelle version s'affiche en bas du menu de la fenêtre de réglages.
 
-**Désinstaller :** page Système › **Désinstaller Runner…**, ou double-clic sur `desinstaller.bat`. Après confirmation, Runner retire tout ce qu'il a mis sur le PC : réglages, mots de passe et connexions (révoquées chez Google), lancement automatique, raccourcis, fichiers temporaires et son dossier. Tes musiques, et Python s'il a été installé pour Runner, ne sont supprimés que si tu le choisis. Détail dans [`DOCUMENTATION.md`](DOCUMENTATION.md#désinstaller).
+Tes réglages (`config.json`), tes mots de passe (gardés par Windows) et tes musiques ne sont pas touchés. Ce qui change d'une version à l'autre est dans [`CHANGELOG.md`](CHANGELOG.md).
+
+**Désinstaller :** page Système › **Désinstaller Runner…**, ou double-clic sur `desinstaller.bat`. Après confirmation, Runner retire tout ce qu'il a mis sur le PC : réglages, mots de passe, lancement automatique, raccourcis, fichiers temporaires et son dossier. Tes musiques, et Python s'il a été installé pour Runner, ne sont supprimés que si tu le choisis. Détail dans [`DOCUMENTATION.md`](DOCUMENTATION.md#désinstaller).
 
 ---
 
@@ -103,9 +107,8 @@ Runner écoute le micro 10 min après l'ouverture de session (ou la sortie de ve
 | `musiques\` | Tes musiques (mp3, wav, wma, m4a). |
 | `cache_rythme\` | Analyses des musiques pour le mode rythme des LED (recréées au besoin). |
 | `installation.json` | Ce que l'installeur a installé sur ce PC, pour que la désinstallation ne retire que cela. |
-| `google_client.json` | Optionnel : ID client Google, pour la connexion Gmail par Google plutôt que par mot de passe d'application. Ne le publie pas. |
 
-**Confidentialité :** tout reste sur ton PC. Les mots de passe des boîtes mail (pour Gmail, un mot de passe d'application, jamais celui du compte ; ou, en option, la connexion officielle de Google en lecture seule) sont gardés par Windows (Gestionnaire d'identification), jamais dans un fichier du projet. Runner se connecte seulement à la météo (Open-Meteo), à la voix (Microsoft Edge TTS), à ton emploi du temps et à tes boîtes mail.
+**Confidentialité :** tout reste sur ton PC. Les mots de passe des boîtes mail (pour Gmail, un mot de passe d'application, jamais celui du compte) sont gardés par Windows (Gestionnaire d'identification), jamais dans un fichier du projet. Runner se connecte seulement à la météo (Open-Meteo), à la voix (Microsoft Edge TTS), à ton emploi du temps et à tes boîtes mail.
 
 ---
 

@@ -1,8 +1,7 @@
 ﻿# desinstaller.ps1 - Retire Runner de ce PC, en ne laissant aucune trace (lancé par desinstaller.bat,
 # depuis une copie dans le dossier temporaire, pour pouvoir supprimer le dossier de Runner).
 #
-# Retiré : processus de Runner, connexions Google (révoquées chez Google), mots de passe et jetons
-# du Gestionnaire d'identification, tâche planifiée de sortie de veille, raccourcis du Bureau et
+# Retiré : processus de Runner, mots de passe du Gestionnaire d'identification, tâche planifiée de sortie de veille, raccourcis du Bureau et
 # du Démarrage, fichiers temporaires, fichiers de Runner et son dossier. Python et les
 # bibliothèques ne sont proposés à la désinstallation que si installer.bat les a lui-même installés
 # (noté dans installation.json). Seuls les fichiers connus de Runner sont supprimés : un fichier
@@ -51,7 +50,7 @@ $Musiques = Join-Path $Dossier "musiques"
 Write-Host ""
 Write-Host "Runner va être retiré de ce PC :" -ForegroundColor White
 Info "- ses réglages, son journal, ses fichiers et son dossier"
-Info "- ses mots de passe et connexions mail (les connexions Google sont aussi révoquées chez Google)"
+Info "- ses mots de passe de boîtes mail"
 Info "- le lancement au démarrage, à la sortie de veille, et le raccourci du Bureau"
 Info "- ses fichiers temporaires"
 Write-Host ""
@@ -91,7 +90,7 @@ if ($Installation -and $Installation.python -and (Test-Path $Installation.python
 elseif (Get-Command py -ErrorAction SilentlyContinue) { $python = "py" }
 elseif (Get-Command python -ErrorAction SilentlyContinue) { $python = "python" }
 if ($python) {
-    # Révocation chez Google et effacement des identifiants, par Runner lui-même
+    # Effacement des identifiants, par Runner lui-même
     Push-Location $Dossier
     & $python (Join-Path $Dossier "runner.py") --desinstaller 2>$null | ForEach-Object { Info $_ }
     Pop-Location

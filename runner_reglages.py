@@ -223,6 +223,28 @@ def appliquer_theme(racine):
 _ICONES = []                                     # icônes Windows chargées (gardées en vie)
 
 
+def mettre_devant(fenetre):
+    """Fenêtre secondaire affichée devant la fenêtre principale, avec le clavier (Windows peut
+    sinon l'ouvrir derrière)."""
+    fenetre.lift()
+    fenetre.attributes("-topmost", True)
+    fenetre.after(150, lambda: fenetre.winfo_exists() and fenetre.attributes("-topmost", False))
+    fenetre.focus_force()
+
+
+def ouvrir_une_fois(fenetre, attribut, classe):
+    """Ouvre le calibrage ou le mode réglage. Ils utilisent tous deux le micro : si l'un est déjà
+    ouvert, il est ramené devant au lieu d'en ouvrir un second."""
+    for nom in ("fenetre_calibrage", "fenetre_reglage"):
+        deja = getattr(fenetre, nom, None)
+        if deja is not None and deja.winfo_exists():
+            mettre_devant(deja)
+            if nom != attribut:
+                fenetre.status.set("Ferme d'abord l'autre fenêtre de test du micro")
+            return
+    setattr(fenetre, attribut, classe(fenetre))
+
+
 def icone_nette(fenetre):
     """Logo de la barre de titre et de la barre des tâches chargé par Windows à la taille exacte
     voulue (Tk agrandit une petite image, d'où un logo pixelisé)."""
@@ -825,38 +847,61 @@ class MenuDeroulant(tk.Frame):
 
 
 class Bulle(tk.Toplevel):
-    """Petite fenêtre flottante au thème, sans barre de titre. Clic à côté = fermer en validant,
-    Échap = fermer sans valider ; 'a_la_fermeture(valider)' est appelé dans les deux cas."""
+    """Petite fenêtre flottante au thème, sans barre de titre, une seule à la fois. Clic à côté
+    (dans la fenêtre de Runner) = fermer en validant, Échap = fermer sans valider ;
+    'a_la_fermeture(valider)' est appelé dans les deux cas.
+    Rattachée à la fenêtre principale (toujours devant elle) et sans capture de la souris : la
+    fenêtre principale reste utilisable, croix rouge comprise."""
+    ouverte = None                                   # la bulle affichée, s'il y en a une
 
     def __init__(self, ancre, x, y, a_la_fermeture=None):
+        if Bulle.ouverte:                             # une seule bulle à la fois
+            Bulle.ouverte.fermer(True)
         super().__init__(ancre)
+        Bulle.ouverte, self.ancre, self.fermee = self, ancre, False
         self.overrideredirect(True)
+        self.transient(ancre.winfo_toplevel())
         self.configure(bg=BORDURE)
         self.corps = tk.Frame(self, bg=CHAMP, padx=16, pady=14)
         self.corps.pack(padx=1, pady=1)
         self.a_la_fermeture = a_la_fermeture
-        self.bind("<Button-1>", self._clic, add="+")
         self.bind("<Escape>", lambda e: self.fermer(False))
         self.geometry(f"+{x}+{y}")
-
-    def _clic(self, e):
-        x, y = e.x_root - self.winfo_rootx(), e.y_root - self.winfo_rooty()
-        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
-            self.fermer(True)
+        # Fenêtre principale réduite ou fermée : la bulle part avec elle
+        haut = ancre.winfo_toplevel()
+        self._suivi = haut.bind("<Unmap>", lambda e: e.widget is haut and self.fermer(True), add="+")
 
     def montrer(self, focus=None):
-        """À appeler une fois le contenu construit : capture le clavier et la souris."""
+        """À appeler une fois le contenu construit : affichée devant tout, avec le clavier."""
         self.update_idletasks()
         sans_coins_arrondis(self)
+        self.attributes("-topmost", True)            # devant la fenêtre principale…
+        self.lift()
+        self.after(150, lambda: self.winfo_exists() and self.attributes("-topmost", False))  # …puis normale
         self.focus_force()
         if focus:
             focus.focus_set()
-        self.grab_set()
+
+    def contient(self, widget):
+        """Le widget cliqué est-il dans la bulle, ou est-ce celui qui l'a ouverte ?"""
+        try:
+            chemin = str(widget)
+            return any(chemin == str(w) or chemin.startswith(str(w) + ".") for w in (self, self.ancre))
+        except tk.TclError:
+            return False
 
     def fermer(self, valider=True):
+        if self.fermee:
+            return
+        self.fermee = True
+        if Bulle.ouverte is self:
+            Bulle.ouverte = None
+        try:
+            self.ancre.winfo_toplevel().unbind("<Unmap>", self._suivi)
+        except tk.TclError:
+            pass
         if self.a_la_fermeture:
             self.a_la_fermeture(valider)
-        self.grab_release()
         self.destroy()
 
 
@@ -1202,10 +1247,9 @@ class LigneApp:
 
 
 
-# Gmail en IMAP avec un mot de passe d'application (simple, sans fichier Google) ; la connexion
-# Google (OAuth, lecture seule) reste proposée si google_client.json est présent.
-COMPTES_TYPES = {"Gmail": {"nom": "Gmail", "serveur": "imap.gmail.com", "webmail": "https://mail.google.com"},
-                 "Gmail (connexion Google)": {"type": "gmail", "nom": "Gmail", "webmail": "https://mail.google.com"}}
+# Gmail en IMAP avec un mot de passe d'application (la connexion Google, plus complexe, est mise de
+# côté dans connexion_google_sauvegarde.py pour une future version)
+COMPTES_TYPES = {"Gmail": {"nom": "Gmail", "serveur": "imap.gmail.com", "webmail": "https://mail.google.com"}}
 PAGE_MDP_APPLICATION = "https://myaccount.google.com/apppasswords"
 
 
@@ -1214,57 +1258,115 @@ def est_gmail_imap(serveur):
 
 
 class LigneCompte:
-    """Une ligne du tableau des comptes mail. Boîtes IMAP (dont Gmail, avec un mot de passe
-    d'application) : serveur IMAP, et mot de passe tant qu'il n'est pas enregistré, puis bouton
-    « Déconnecter ». Gmail par connexion Google : bouton « Se connecter avec Google » (OAuth,
-    aucun mot de passe)."""
+    """Une ligne du tableau des comptes mail (IMAP ; Gmail avec un mot de passe d'application).
+    Le mot de passe se valide avec Entrée ou « Connecter » : Runner essaie la connexion tout de
+    suite, et seulement si elle marche, le garde dans Windows et affiche « Déconnecter ».
+    L'état de la connexion s'affiche au bout de la ligne."""
 
     def __init__(self, parent, rang, compte, supprimer, fenetre):
-        self.fenetre, self.gmail = fenetre, compte.get("type") == "gmail"
+        self.fenetre = fenetre
         self.nom = tk.StringVar(value=compte.get("nom", ""))
         self.adresse = tk.StringVar(value=compte.get("adresse", ""))
         self.serveur = tk.StringVar(value=compte.get("serveur", ""))
         self.webmail = tk.StringVar(value=compte.get("webmail", ""))
         self.mdp = tk.StringVar()
-        if self.gmail:
-            adresse = ttk.Label(parent, textvariable=self.adresse, width=26)
-            serveur = ttk.Label(parent, text="Connexion Google", style="Discret.TLabel", width=18)
-            self.bouton_google = ttk.Button(parent, command=self.connexion_google)
-            acces = self.bouton_google
-            self.etat_google()
-        else:
-            adresse = ttk.Entry(parent, textvariable=self.adresse, width=26)
-            serveur = ttk.Entry(parent, textvariable=self.serveur, width=18)
-            acces = ttk.Frame(parent)
-            self.champ_mdp = ttk.Entry(acces, textvariable=self.mdp, width=24, show="•")
-            self.bouton_oubli = ttk.Button(acces, text="Déconnecter", command=self.deconnexion_imap)
-            # Gmail : lien vers la page Google qui crée le mot de passe d'application
-            self.lien_mdp = tk.Label(acces, text="Créer ›", bg=SURFACE, fg=DISCRET, font=(POLICE[0], 11),
-                                     cursor="hand2")
-            self.lien_mdp.bind("<Button-1>", lambda e: webbrowser.open(PAGE_MDP_APPLICATION))
-            self.lien_mdp.bind("<Enter>", lambda e: self.lien_mdp.configure(fg=ACCENT))
-            self.lien_mdp.bind("<Leave>", lambda e: self.lien_mdp.configure(fg=DISCRET))
-            self.serveur.trace_add("write", lambda *_: self.etat_mdp())
-            self.etat_mdp()
-        self.widgets = [ttk.Entry(parent, textvariable=self.nom, width=9), adresse, serveur, acces,
+        acces = ttk.Frame(parent)
+        self.champ_mdp = ttk.Entry(acces, textvariable=self.mdp, width=24, show="•")
+        self.champ_mdp.bind("<Return>", lambda e: self.connecter())
+        self.bouton_connecter = ttk.Button(acces, text="Connecter", command=self.connecter)
+        self.bouton_oubli = ttk.Button(acces, text="Déconnecter", command=self.deconnexion_imap)
+        # Gmail : lien vers la page Google qui crée le mot de passe d'application
+        self.lien_mdp = tk.Label(acces, text="Créer ›", bg=SURFACE, fg=DISCRET, font=(POLICE[0], 11),
+                                 cursor="hand2")
+        self.lien_mdp.bind("<Button-1>", lambda e: webbrowser.open(PAGE_MDP_APPLICATION))
+        self.lien_mdp.bind("<Enter>", lambda e: self.lien_mdp.configure(fg=ACCENT))
+        self.lien_mdp.bind("<Leave>", lambda e: self.lien_mdp.configure(fg=DISCRET))
+        # État de la connexion : sous la ligne (au bout, il pouvait sortir de la section et rester invisible)
+        self.etat = tk.Label(parent, text="", bg=SURFACE, fg=DISCRET, font=(POLICE[0], 11), anchor="w")
+        self.serveur.trace_add("write", lambda *_: self.etat_mdp())
+        self.adresse.trace_add("write", lambda *_: self.fenetre.after_idle(self.fenetre.verifier_doublons))
+        self.etat_mdp()
+        self.widgets = [ttk.Entry(parent, textvariable=self.nom, width=9),
+                        ttk.Entry(parent, textvariable=self.adresse, width=26),
+                        ttk.Entry(parent, textvariable=self.serveur, width=18), acces,
                         ttk.Entry(parent, textvariable=self.webmail, width=24),
                         BoutonIcone(parent, "croix", lambda: supprimer(self))]
         for col, w in enumerate(self.widgets):
-            w.grid(row=rang, column=col, padx=(0, 24), pady=9, sticky="w")
+            w.grid(row=2 * rang - 1, column=col, padx=(0, 24), pady=(9, 0), sticky="w")
+        # sous les colonnes Adresse à Mot de passe ; invisible (et sans place) tant qu'il est vide
+        self.etat.grid(row=2 * rang, column=1, columnspan=4, sticky="w", pady=(2, 0))
+        self.etat.grid_remove()
+        self.widgets.append(self.etat)
 
     def etat_mdp(self):
-        """Mot de passe enregistré : bouton « Déconnecter » ; sinon, le champ pour le taper."""
-        if self.gmail:
-            return
+        """Mot de passe enregistré : bouton « Déconnecter » ; sinon, le champ et « Connecter »."""
         try:
             garde = bool(self.adresse.get().strip()) and cl.lire_mot_de_passe(self.adresse.get()) is not None
         except Exception:
             garde = False
-        (self.champ_mdp if garde else self.bouton_oubli).pack_forget()
-        (self.bouton_oubli if garde else self.champ_mdp).pack(side="left")
-        self.lien_mdp.pack_forget()
-        if not garde and est_gmail_imap(self.serveur.get()):
+        for w in (self.champ_mdp, self.bouton_connecter, self.bouton_oubli, self.lien_mdp):
+            w.pack_forget()
+        if garde:
+            self.bouton_oubli.pack(side="left")
+            return
+        self.champ_mdp.pack(side="left")
+        self.bouton_connecter.pack(side="left", padx=(8, 0))
+        if est_gmail_imap(self.serveur.get()):
             self.lien_mdp.pack(side="left", padx=(10, 0))
+
+    def montrer_etat(self, texte, ok=None):
+        """État sous la ligne (vert : connecté ; jaune : problème), repris en bas de la fenêtre."""
+        couleur = DISCRET if ok is None else ("#8fbf7a" if ok else "#e0b35a")
+        self.etat.configure(text=texte, fg=couleur)
+        if texte:
+            self.etat.grid()
+            nom = self.nom.get().strip() or self.adresse.get().strip() or "Compte mail"
+            self.fenetre.status.set(f"{nom} : {texte}")
+        else:
+            self.etat.grid_remove()
+
+    def connecter(self):
+        """Essaie le mot de passe tapé ; s'il marche, il est gardé dans Windows."""
+        compte, mdp = self.valeur(), self.mdp.get()
+        if est_gmail_imap(compte.get("serveur", "")):
+            mdp = mdp.replace(" ", "")                   # Google l'affiche en 4 groupes de 4 lettres
+        manque = [nom for nom, v in (("l'adresse", compte["adresse"]), ("le serveur IMAP", compte.get("serveur")))
+                  if not v]
+        if manque:
+            self.montrer_etat(f"remplis d'abord {' et '.join(manque)}", False)
+            return
+        if "@" not in compte["adresse"]:
+            self.montrer_etat("l'adresse mail doit contenir un @", False)
+            return
+        if self.fenetre.adresse_en_double(self):
+            self.montrer_etat("adresse déjà utilisée par un autre compte", False)
+            return
+        if not mdp:
+            self.montrer_etat("tape le mot de passe", False)
+            return
+        self.montrer_etat("connexion…")
+        self.champ_mdp.state(["disabled"])
+        self.bouton_connecter.state(["disabled"])
+
+        def essayer():
+            try:
+                b = cl.lire_boite(compte, mdp)
+                cl.enregistrer_mot_de_passe(compte["adresse"], mdp)
+                cl._mails["t"] = 0                       # les prochains tests relisent la boîte
+                resultat = (True, f"✓ connecté · {b['nouveaux']} nouveaux")
+            except Exception as e:
+                texte = str(e) or type(e).__name__
+                resultat = (False, texte if len(texte) <= 110 else texte[:109] + "…")
+            self.fenetre.after(0, fin, *resultat)
+
+        def fin(ok, texte):
+            self.champ_mdp.state(["!disabled"])
+            self.bouton_connecter.state(["!disabled"])
+            if ok:
+                self.mdp.set("")
+                self.etat_mdp()
+            self.montrer_etat(texte, ok)
+        en_fond(essayer)
 
     def deconnexion_imap(self):
         adresse = self.adresse.get().strip()
@@ -1275,75 +1377,13 @@ class LigneCompte:
             except Exception as e:
                 cl.print(f"Effacement du mot de passe de {adresse} impossible : {e}")
             self.etat_mdp()
-            self.fenetre.status.set(f"{adresse} déconnecté")
-
-    def etat_google(self):
-        try:
-            connecte = bool(self.adresse.get()) and cl.lire_mot_de_passe(f"google:{self.adresse.get()}") is not None
-        except Exception:
-            connecte = False
-        if not connecte:
-            self.adresse.set("(non connecté)" if not self.adresse.get() else self.adresse.get())
-        self.bouton_google.configure(text="Déconnecter" if connecte else "Se connecter avec Google")
-
-    def connexion_google(self):
-        adresse = self.adresse.get()
-        if self.bouton_google.cget("text") == "Déconnecter":
-            if messagebox.askyesno("Gmail", f"Déconnecter {adresse} ? Runner ne lira plus cette boîte."):
-                en_fond(lambda: (cl.deconnecter_google(adresse), self.fenetre.after(0, self.apres_google, "")))
-            return
-        if not os.path.exists(cl.FICHIER_GOOGLE) and not self.choisir_fichier_google():
-            return
-        self.fenetre.status.set("Connexion à Google : termine dans ton navigateur…")
-
-        def connecter():
-            try:
-                adresse = cl.connecter_google()
-                self.fenetre.after(0, self.apres_google, adresse)
-                self.fenetre.dire(f"Gmail connecté : {adresse} ✓ (pense à enregistrer)")
-            except Exception as e:
-                self.fenetre.dire(f"Connexion Google impossible : {e}")
-        en_fond(connecter)
-
-    def apres_google(self, adresse):
-        self.adresse.set(adresse)
-        self.etat_google()
-
-    def choisir_fichier_google(self):
-        """Premier usage : le fichier d'ID client OAuth téléchargé depuis Google Cloud."""
-        messagebox.showinfo(
-            "Connexion Google : préparation (une seule fois)",
-            "Runner a besoin d'un « ID client OAuth » Google (gratuit). Dans console.cloud.google.com :\n\n"
-            "1. Crée un projet, puis active « Gmail API ».\n"
-            "2. Écran de consentement OAuth : type « Externe », puis « Publier l'application » "
-            "(sinon il faut se reconnecter tous les 7 jours).\n"
-            "3. Identifiants › Créer › ID client OAuth › « Application de bureau » › Télécharger le JSON.\n\n"
-            "Choisis maintenant ce fichier JSON. Le détail est dans la page Aide (partie Mails).")
-        f = filedialog.askopenfilename(title="Fichier d'ID client OAuth Google", filetypes=[("JSON", "*.json")])
-        if not f:
-            return False
-        try:
-            with open(f, encoding="utf-8") as src:
-                d = json.load(src)
-            if "client_id" not in (d.get("installed") or d.get("web") or d):
-                raise ValueError("ce fichier ne contient pas d'ID client")
-            with open(cl.FICHIER_GOOGLE, "w", encoding="utf-8") as dst:
-                json.dump(d, dst, indent=2)
-            return True
-        except (OSError, ValueError) as e:
-            messagebox.showerror("Connexion Google", f"Fichier invalide : {e}")
-            return False
+            self.montrer_etat("déconnecté")
 
     def valeur(self):
         """Réglages du compte tels qu'enregistrés dans config.json (jamais le mot de passe)."""
-        adresse = self.adresse.get().strip()
-        v = {"nom": self.nom.get().strip(), "adresse": "" if adresse.startswith("(") else adresse,
-             "webmail": normaliser_url(self.webmail.get()), "actif": True}
-        if self.gmail:
-            v["type"] = "gmail"
-        else:
-            v["serveur"] = self.serveur.get().strip()
-        return v
+        return {"nom": self.nom.get().strip(), "adresse": self.adresse.get().strip(),
+                "serveur": self.serveur.get().strip(), "webmail": normaliser_url(self.webmail.get()),
+                "actif": True}
 
     def detruire(self):
         for w in self.widgets:
@@ -1378,7 +1418,7 @@ class Calibrage(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.fermer)
         self.geometry(f"+{fenetre.winfo_rootx() + 160}+{fenetre.winfo_rooty() + 140}")
         barre_titre_sombre(self)
-        self.grab_set()
+        mettre_devant(self)          # sans capture de la souris : la fenêtre principale reste utilisable
         cl.mettre_les_autres_en_pause()
         self.accueil()
 
@@ -1489,7 +1529,6 @@ class Calibrage(tk.Toplevel):
 
     def fermer(self):
         cl.reprendre_les_autres()
-        self.grab_release()
         self.destroy()
 
 
@@ -1620,6 +1659,7 @@ class ModeReglage(tk.Toplevel):
         self.maj_compteurs()
         self.geometry(f"+{fenetre.winfo_rootx() + 120}+{fenetre.winfo_rooty() + 100}")
         barre_titre_sombre(self)
+        mettre_devant(self)
         fenetre.reglages_actuels()                       # micro choisi dans la fenêtre
         cl.mettre_les_autres_en_pause()
         threading.Thread(target=self.ecouter, daemon=True).start()
@@ -1763,6 +1803,10 @@ class Fenetre(tk.Tk):
         self.afficher("Apps")
         self.bind_all("<MouseWheel>", self.molette)
         self.bind_all("<Button-1>", self.clic_ailleurs, add="+")
+        for touche in ("<Control-s>", "<Control-S>"):        # Ctrl + S : enregistrer
+            self.bind_all(touche, lambda e: (self.enregistrer(), "break")[1])
+        self.sauve = self.empreinte(self.lire())            # pour repérer les changements non enregistrés
+        en_fond(cl.oublier_jetons_google)               # restes de l'ancienne connexion Google
 
         # Barre du bas
         bas = ttk.Frame(droite, padding=16, style="Fond.TFrame")
@@ -1789,7 +1833,10 @@ class Fenetre(tk.Tk):
 
     @staticmethod
     def clic_ailleurs(e):
-        """Un clic hors d'un champ de saisie retire le focus du champ actif (et sa sélection)."""
+        """Un clic hors d'un champ de saisie retire le focus du champ actif (et sa sélection).
+        Un clic hors de la bulle ouverte (position, onglets, couleur…) la ferme en validant."""
+        if Bulle.ouverte and not Bulle.ouverte.contient(e.widget):
+            Bulle.ouverte.fermer(True)
         try:
             if not isinstance(e.widget, (tk.Entry, ttk.Entry, tk.Text, tk.Spinbox)):
                 actif = e.widget.focus_get()
@@ -2101,7 +2148,7 @@ class Fenetre(tk.Tk):
             row=6, column=0, columnspan=3, sticky="w", pady=(0, 8))
         self.cadre_comptes = ttk.Frame(f)
         self.cadre_comptes.grid(row=7, column=0, columnspan=3, sticky="w")
-        for col, txt in enumerate(["Nom", "Adresse", "Serveur IMAP", "Mot de passe / connexion", "Webmail"]):
+        for col, txt in enumerate(["Nom", "Adresse", "Serveur IMAP", "Mot de passe", "Webmail"]):
             ttk.Label(self.cadre_comptes, text=txt, style="Titre.TLabel").grid(
                 row=0, column=col, padx=(0, 24), sticky="w")
         self.comptes, self.rang_compte = [], 1
@@ -2109,15 +2156,14 @@ class Fenetre(tk.Tk):
             self.ajouter_compte(c)
         boutons = ttk.Frame(f)
         boutons.grid(row=8, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        choix = [("+ Gmail", COMPTES_TYPES["Gmail"]), ("+ Autre boîte mail", {})]
-        if os.path.exists(cl.FICHIER_GOOGLE):       # ID client Google présent : connexion Google en option
-            choix.insert(1, ("+ Gmail (connexion Google)", COMPTES_TYPES["Gmail (connexion Google)"]))
-        for texte, modele in choix:
+        for texte, modele in [("+ Gmail", COMPTES_TYPES["Gmail"]), ("+ Autre boîte mail", {})]:
             ttk.Button(boutons, text=texte, command=lambda m=modele: self.ajouter_compte(dict(m))).pack(
                 side="left", padx=(0, 10))
         ttk.Button(boutons, text="▶  Tester les mails", command=self.tester_mails).pack(side="left", padx=(14, 0))
-        ttk.Label(f, text="Gmail : il faut un mot de passe d'application (« Créer › » ; la validation en deux "
-                          "étapes doit être activée), pas ton mot de passe Google.", style="Discret.TLabel",
+        ttk.Label(f, text="Mot de passe : tape-le puis Entrée (ou « Connecter ») : Runner vérifie la connexion "
+                          "et le garde dans Windows. Gmail : un mot de passe d'application (« Créer › » ; la "
+                          "validation en deux étapes doit être activée), pas ton mot de passe Google.",
+                  style="Discret.TLabel",
                   wraplength=900, justify="left").grid(row=9, column=0, columnspan=3, sticky="w", pady=(12, 0))
 
         f = self.carte(page, "Au lancement")
@@ -2128,28 +2174,39 @@ class Fenetre(tk.Tk):
         ttk.Button(f, text="▶  Voir le récap", command=self.voir_recap).grid(
             row=13, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
+    def adresse_en_double(self, ligne):
+        """Un autre compte a-t-il la même adresse ? (Ils partageraient le même mot de passe.)"""
+        a = ligne.adresse.get().strip().lower()
+        return bool(a) and any(c is not ligne and c.adresse.get().strip().lower() == a for c in self.comptes)
+
+    def verifier_doublons(self):
+        """Signale au bout de chaque ligne une adresse déjà utilisée par un autre compte."""
+        for c in getattr(self, "comptes", []):
+            double = self.adresse_en_double(c)
+            if double:
+                c.montrer_etat("adresse déjà utilisée par un autre compte", False)
+            elif c.etat.cget("text") == "adresse déjà utilisée par un autre compte":
+                c.montrer_etat("")
+
     def ajouter_compte(self, compte):
         self.comptes.append(LigneCompte(self.cadre_comptes, self.rang_compte, compte, self.supprimer_compte, self))
         self.rang_compte += 1
 
     def supprimer_compte(self, ligne):
-        """Retire le compte, et efface aussi son mot de passe (ou sa connexion Google) de Windows."""
+        """Retire le compte, et efface aussi son mot de passe de Windows."""
         adresse = ligne.valeur()["adresse"]
         if adresse and not messagebox.askyesno(
-                "Supprimer le compte", f"Supprimer {adresse} ?\n\nSon mot de passe (ou sa connexion Google) "
-                "sera aussi effacé de Windows."):
+                "Supprimer le compte", f"Supprimer {adresse} ?\n\nSon mot de passe sera aussi effacé de Windows."):
             return
         if adresse:
             try:
-                if ligne.gmail:
-                    en_fond(lambda: cl.deconnecter_google(adresse))     # révoque aussi chez Google
-                else:
-                    cl.oublier_mot_de_passe(adresse)
+                cl.oublier_mot_de_passe(adresse)
             except Exception as e:
                 cl.print(f"Effacement du mot de passe de {adresse} impossible : {e}")
             self.status.set(f"{adresse} supprimé : pense à enregistrer")
         ligne.detruire()
         self.comptes.remove(ligne)
+        self.verifier_doublons()
 
     def lire_infos(self):
         return {"agenda": {"actif": self.agenda_actif.get(), "lien": self.agenda_lien.get().strip()},
@@ -2157,9 +2214,15 @@ class Fenetre(tk.Tk):
                           "comptes": [c.valeur() for c in self.comptes if c.valeur()["adresse"]]},
                 "ouvrir_webmail": self.ouvrir_webmail.get(), "recap": self.recap.get()}
 
-    def enregistrer_mots_de_passe(self):
-        """Les mots de passe tapés vont dans le Gestionnaire d'identification de Windows."""
+    def enregistrer_mots_de_passe(self, verifier=True):
+        """Mots de passe tapés mais pas encore validés (sans Entrée). verifier : connexion essayée
+        d'abord, et mot de passe gardé seulement s'il marche (Enregistrer) ; sinon, gardé tout de
+        suite (Voir le récap)."""
         for c in self.comptes:
+            if verifier:
+                if c.mdp.get() and c.adresse.get().strip():
+                    c.connecter()
+                continue
             mdp, adresse = c.mdp.get(), c.adresse.get().strip()
             if est_gmail_imap(c.serveur.get()):
                 mdp = mdp.replace(" ", "")               # Google l'affiche en 4 groupes de 4 lettres
@@ -2208,7 +2271,7 @@ class Fenetre(tk.Tk):
             res = []
             for compte, mdp in comptes:
                 try:
-                    b = cl.lire_gmail(compte) if compte.get("type") == "gmail" else cl.lire_boite(compte, mdp or None)
+                    b = cl.lire_boite(compte, mdp or None)
                     res.append(f"{compte['nom'] or compte['adresse']} : {b['nouveaux']} nouveaux "
                                f"({b['non_lus']:,} non lus) ✓".replace(",", " "))
                 except Exception as e:
@@ -2217,7 +2280,7 @@ class Fenetre(tk.Tk):
         en_fond(tester)
 
     def voir_recap(self):
-        self.enregistrer_mots_de_passe()
+        self.enregistrer_mots_de_passe(verifier=False)
         self.reglages_actuels()
         cl._mails["t"] = 0                                  # relecture des mails
         self.status.set("Préparation du récap…")
@@ -2300,10 +2363,10 @@ class Fenetre(tk.Tk):
         boutons = ttk.Frame(f)
         boutons.grid(row=8, column=0, columnspan=3, sticky="w", pady=(12, 0))
         ttk.Button(boutons, text="▶  Calibrer automatiquement", style="Accent.TButton",
-                   command=lambda: Calibrage(self)).pack(side="left")
+                   command=lambda: ouvrir_une_fois(self, "fenetre_calibrage", Calibrage)).pack(side="left")
         ttk.Button(boutons, text="Valeurs par défaut", command=self.detection_par_defaut).pack(side="left", padx=14)
         ttk.Button(boutons, text="▶  Mode réglage (tester sans lancer Runner)",
-                   command=lambda: ModeReglage(self)).pack(side="left")
+                   command=lambda: ouvrir_une_fois(self, "fenetre_reglage", ModeReglage)).pack(side="left")
 
     def detection_par_defaut(self):
         for cle, var in self.det.items():
@@ -2364,8 +2427,8 @@ class Fenetre(tk.Tk):
 
         f = self.carte(page, "Désinstallation")
         ttk.Label(f, style="Discret.TLabel", wraplength=900, justify="left",
-                  text="Retire Runner de ce PC sans laisser de trace : réglages, mots de passe, connexions "
-                       "Google, lancement automatique, raccourcis, fichiers temporaires et dossier. Tes "
+                  text="Retire Runner de ce PC sans laisser de trace : réglages, mots de passe, lancement "
+                       "automatique, raccourcis, fichiers temporaires et dossier. Tes "
                        "musiques ne sont supprimées que si tu le demandes.").grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
         ttk.Button(f, text="Désinstaller Runner…", command=self.desinstaller).grid(row=1, column=0, sticky="w")
@@ -2571,6 +2634,13 @@ class Fenetre(tk.Tk):
     def enregistrer(self):
         """Écrit config.json, puis applique ce qui touche Windows : lancement au démarrage,
         à la sortie de veille, mots de passe IMAP."""
+        doubles = sorted({c.adresse.get().strip() for c in getattr(self, "comptes", []) if self.adresse_en_double(c)})
+        if doubles:
+            self.afficher("Infos")
+            messagebox.showwarning("Comptes mail", "Deux comptes ont la même adresse : " + ", ".join(doubles) +
+                                   ".\n\nIls partageraient le même mot de passe. Supprime l'un des deux (✕), "
+                                   "puis enregistre à nouveau.")
+            return None
         cfg = self.reglages_actuels()
         try:
             cl.sauver_config(cfg)
@@ -2602,6 +2672,7 @@ class Fenetre(tk.Tk):
         en_fond(windows)
         self.ip_affichee = cfg["leds"]["ip"]
         self.led_ip.set(cfg["leds"]["ip"])
+        self.sauve = self.empreinte(self.lire())        # état enregistré, tel que la fenêtre le relit
         self.status.set("Réglages enregistrés ✓")
         return cfg
 
@@ -2663,13 +2734,16 @@ class Fenetre(tk.Tk):
 
     def musique_choisie(self):
         m = self.musique.get() if hasattr(self, "musique") else AUCUNE
-        return cl.chemin_musique(m) if m not in (AUCUNE, PARCOURIR) else None
+        return cl.chemin_musique(m, silencieux=True) if m not in (AUCUNE, PARCOURIR) else None
 
     def maj_puce(self):
-        """Pastille à côté de la musique : rythme préchargé, en cours ou à faire."""
+        """Pastille à côté de la musique : fichier introuvable, ou rythme préchargé, en cours ou à faire."""
         if not hasattr(self, "puce_rythme"):
             return
         f = self.musique_choisie()
+        if not f and self.musique.get() not in (AUCUNE, PARCOURIR, ""):
+            self.puce_rythme.configure(text="⚠  Fichier introuvable (supprimé ou déplacé ?)", fg="#e0b35a")
+            return
         if not (self.rythme_actif.get() and f):
             self.puce_rythme.configure(text="")
             return
@@ -2837,7 +2911,29 @@ class Fenetre(tk.Tk):
             self.dire(textes.get(msg, f"Échec : {msg}"))
         en_fond(activer)
 
+    @staticmethod
+    def empreinte(cfg):
+        return json.dumps(cfg, sort_keys=True, ensure_ascii=False)
+
+    def modifie(self):
+        """Des réglages ont-ils changé depuis le dernier enregistrement (ou un mot de passe a-t-il
+        été tapé sans être validé) ?"""
+        try:
+            return (self.empreinte(self.lire()) != self.sauve
+                    or any(c.mdp.get() for c in getattr(self, "comptes", [])))
+        except Exception:
+            return False
+
     def fermer(self):
+        if self.modifie():
+            choix = messagebox.askyesnocancel("Runner", "Des réglages ont changé et ne sont pas enregistrés.\n\n"
+                                                        "Les enregistrer avant de fermer ?")
+            if choix is None:                        # Annuler : on reste
+                return
+            if choix:
+                if self.enregistrer() is None:           # enregistrement refusé (comptes en double)
+                    return
+                self.enregistrer_mots_de_passe(verifier=False)   # la fenêtre se ferme : pas d'essai en fond
         if self.tests:
             self.arreter()
         self.destroy()

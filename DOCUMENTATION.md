@@ -28,13 +28,15 @@ Tous les réglages de la fenêtre `runner_reglages.py`, page par page. Entre par
 
 | Élément | Rôle |
 |---|---|
-| **Enregistrer** | Écrit les réglages dans `config.json`. Applique aussi le lancement au démarrage, la sortie de veille et les mots de passe mail, et démarre Runner en arrière-plan s'il doit tourner et ne tourne pas encore. |
+| **Enregistrer** (ou **Ctrl + S**) | Écrit les réglages dans `config.json`. Applique aussi le lancement au démarrage, la sortie de veille et les mots de passe mail, et démarre Runner en arrière-plan s'il doit tourner et ne tourne pas encore. |
 | **Tester tout** | Lance Runner comme à l'allumage du PC (écoute, double clap, tout le reste), avec **les réglages affichés, même non enregistrés**. Il tourne sans fenêtre : son déroulement s'affiche dans la page Journal. |
 | **Boutons ▶ des pages** | Testent une seule partie : apps, LED, rythme, voix, musique, emploi du temps, mails… |
 | **Stop** | N'apparaît que pendant un test ou une musique lancée par Runner. Coupe tout. Il n'éteint les LED que si le test les utilisait. |
 | **Ligne d'état** | En bas à gauche : ce qui est en cours et le résultat. |
 | **Aide** | Cette documentation, avec une recherche. Le lien « Aide › » à côté du titre de chaque section y mène directement. |
 | **Version** | En bas du menu de gauche (nouveautés dans `CHANGELOG.md`). |
+
+En fermant la fenêtre avec des réglages non enregistrés, Runner propose de les enregistrer (Oui), de les abandonner (Non) ou de rester (Annuler).
 
 Les réglages sans effet dans le mode choisi sont **grisés** (par exemple le motif des LED en mode rythme).
 
@@ -143,13 +145,13 @@ Un calendrier en ligne est relu au plus toutes les 30 min ; sans connexion, la d
 | Réglage | Rôle |
 |---|---|
 | **Annoncer les nouveaux mails** (`infos.mails.actif`) | Active la partie « Mails » de la phrase et du récap. |
-| **Comptes** (`infos.mails.comptes`) | Une ligne par boîte : nom, adresse, serveur IMAP, mot de passe et adresse du webmail. Une fois le mot de passe enregistré, la case laisse la place à un bouton « Déconnecter », qui l'efface. **« + Gmail »** remplit le serveur et le webmail de Gmail (voir plus bas pour le mot de passe) ; **« + Autre boîte mail »** pour toute autre messagerie. **« + Gmail (connexion Google) »** n'apparaît que si `google_client.json` est présent. |
+| **Comptes** (`infos.mails.comptes`) | Une ligne par boîte : nom, adresse, serveur IMAP, mot de passe et adresse du webmail. **Mot de passe :** tape-le puis **Entrée** (ou **Connecter**) : Runner essaie la connexion tout de suite et affiche le résultat sous la ligne et en bas de la fenêtre : « ✓ connecté · 3 nouveaux », ou ce qui ne va pas (case vide, adresse sans @, serveur introuvable ou qui ne répond pas, adresse ou mot de passe refusé…). Seul un mot de passe qui marche est gardé ; la case laisse alors la place à un bouton « Déconnecter », qui l'efface. Deux comptes ne peuvent pas avoir la même adresse (ils partageraient le même mot de passe) : c'est signalé au bout de la ligne, et l'enregistrement est refusé tant que le doublon reste. **« + Gmail »** remplit le serveur et le webmail de Gmail (voir plus bas pour le mot de passe) ; **« + Autre boîte mail »** pour toute autre messagerie. |
 | **Ouvrir les webmails dans le navigateur au lancement** (`infos.ouvrir_webmail`) | Ajoute l'onglet de chaque webmail dans le premier navigateur de la page Apps. |
 | **Afficher le récap à l'écran au lancement** (`infos.recap`) | Petite fenêtre en haut à droite : cours restants de la journée, et pour chaque boîte le nombre de nouveaux mails (et, en petit, le total des non lus), les 5 derniers nouveaux (expéditeur et objet), et un bouton pour ouvrir le webmail. |
 
 - **Nouveaux mails :** les mails non lus de la boîte de réception arrivés **depuis le dernier lancement de Runner** (au plus 7 jours ; les dernières 24 h au tout premier lancement). Le total des non lus, souvent des milliers, n'est pas annoncé. Au-delà de 50, Runner dit « plus de 50 nouveaux mails ».
 - **Lecture seule :** rien n'est marqué comme lu. Les boîtes sont relues au plus toutes les 5 min.
-- **Sécurité :** mots de passe (et connexions Google) sont gardés par Windows, dans le Gestionnaire d'identification (chiffrés, liés à ta session Windows). Ils ne sont **jamais** écrits dans `config.json`. Ils apparaissent dans *Panneau de configuration › Gestionnaire d'identification › Informations d'identification Windows* sous le nom `Runner:…`. Supprimer un compte avec ✕ les efface aussi (et retire l'autorisation chez Google pour un compte en connexion Google).
+- **Sécurité :** les mots de passe sont gardés par Windows, dans le Gestionnaire d'identification (chiffrés, liés à ta session Windows). Ils ne sont **jamais** écrits dans `config.json`. Ils apparaissent dans *Panneau de configuration › Gestionnaire d'identification › Informations d'identification Windows* sous le nom `Runner:…`. Supprimer un compte avec ✕ efface aussi son mot de passe.
 
 #### Gmail : mot de passe d'application
 
@@ -157,28 +159,13 @@ Google n'accepte pas le mot de passe de ton compte dans une autre app : il faut 
 1. Active la **validation en deux étapes** de ton compte Google, si ce n'est pas déjà fait (*Compte Google › Sécurité*).
 2. Dans Runner : page Infos › **+ Gmail**, puis tape ton adresse Gmail.
 3. Clique sur **Créer ›** à côté de la case du mot de passe : la page Google des mots de passe d'application s'ouvre. Donne-lui un nom (« Runner ») et copie la clé affichée.
-4. Colle-la dans la case (les espaces sont retirés tout seuls), puis **Enregistrer** et **▶ Tester les mails**.
+4. Colle-la dans la case (les espaces sont retirés tout seuls), puis appuie sur **Entrée** : « ✓ connecté » s'affiche au bout de la ligne.
 
-Tu peux supprimer ce mot de passe d'application à tout moment depuis la même page Google : Runner ne pourra plus lire la boîte. Les adresses Gmail fournies par une **école ou une entreprise** (Google Workspace) refusent les mots de passe d'application : pour elles, utilise la connexion Google ci-dessous.
-
-#### Gmail : « Se connecter avec Google » (option)
-
-Runner peut aussi utiliser la connexion officielle de Google (OAuth). Tu te connectes une fois dans ton navigateur, et Runner reçoit seulement une autorisation de **lecture** de tes mails (`gmail.readonly`) : ni mot de passe, ni droit d'envoyer ou de supprimer. « Déconnecter » retire cette autorisation chez Google. Tu peux aussi la retirer depuis ton compte Google (Sécurité › Applications tierces).
-
-**Préparation, une seule fois (environ 10 min)** : il faut un « ID client OAuth » Google, gratuit.
-1. Sur [console.cloud.google.com](https://console.cloud.google.com), crée un projet (par exemple « Runner »).
-2. *API et services › Bibliothèque* : cherche **Gmail API**, puis **Activer**.
-3. *Google Auth Platform* (ou *Écran de consentement OAuth*) : type **Externe**, nom de l'app « Runner », ton adresse mail comme contact.
-4. Dans *Branding*, ne remplis que le nom et les deux adresses mail. **N'ajoute pas de logo** : un logo oblige à faire valider l'app par Google. Puis, dans *Audience*, clique sur **Publier l'application** (statut « En production »). En statut « Test », Google oblige à se reconnecter tous les 7 jours. Si Google refuse de publier sans liens, renseigne la page d'accueil, la confidentialité et les conditions avec les pages du projet en ligne (`README.md`, `PRIVACY.md`, `TERMS.md`).
-5. *Clients* (ou *Identifiants*) › **Créer un ID client OAuth** › type **Application de bureau** › **Télécharger le JSON**.
-6. Renomme le fichier JSON en `google_client.json`, mets-le dans le dossier de Runner, puis rouvre la fenêtre de réglages : le bouton **+ Gmail (connexion Google)** apparaît dans la page Infos. Ajoute la boîte, puis clique sur **Se connecter avec Google**.
-7. Google affiche « Google n'a pas validé cette application ». C'est normal pour une app personnelle : clique sur *Paramètres avancés › Accéder à Runner*, puis autorise la lecture des mails.
-
-**Pour des amis :** le mot de passe d'application suffit dans la plupart des cas. Pour la connexion Google, donne-leur ton `google_client.json` (pas en ligne), ou laisse chacun créer le sien. Une app non validée par Google accepte au plus 100 personnes en tout.
+Tu peux supprimer ce mot de passe d'application à tout moment depuis la même page Google : Runner ne pourra plus lire la boîte. Les adresses Gmail fournies par une **école ou une entreprise** (Google Workspace) refusent les mots de passe d'application : pour elles, garde seulement l'ouverture du webmail.
 
 #### Autres boîtes (école, Outlook, fournisseur d'accès…) : IMAP
 
-Il faut l'adresse du **serveur IMAP** de la messagerie. Elle est indiquée dans l'aide de ta messagerie, à la rubrique « configurer un client mail », « Thunderbird » ou « IMAP ». Le mot de passe tapé est enregistré dans Windows au clic sur « Enregistrer » ; la case est alors remplacée par le bouton « Déconnecter ». Certaines écoles bloquent IMAP (souvent avec Microsoft 365) : dans ce cas, garde seulement l'ouverture du webmail.
+Il faut l'adresse du **serveur IMAP** de la messagerie. Elle est indiquée dans l'aide de ta messagerie, à la rubrique « configurer un client mail », « Thunderbird » ou « IMAP ». Tape le mot de passe puis Entrée : il est gardé dans Windows dès que la connexion marche, et la case est remplacée par le bouton « Déconnecter ». (Un mot de passe tapé sans Entrée est essayé au clic sur « Enregistrer ».) Certaines écoles bloquent IMAP (souvent avec Microsoft 365) : dans ce cas, garde seulement l'ouverture du webmail.
 
 ---
 
@@ -186,7 +173,7 @@ Il faut l'adresse du **serveur IMAP** de la messagerie. Elle est indiquée dans 
 
 | Réglage | Rôle |
 |---|---|
-| **Musique** (`musique.fichier`) | Fichiers du dossier du projet et de `musiques`, ou « Parcourir… ». Formats : mp3, wav, wma, m4a. |
+| **Musique** (`musique.fichier`) | Fichiers du dossier du projet et de `musiques`, ou « Parcourir… ». Formats : mp3, wav, wma, m4a. Si le fichier a été supprimé ou déplacé hors de ces dossiers, « ⚠ Fichier introuvable » s'affiche à côté. |
 | **Volume** (`musique.volume_pct`) | Volume de la musique. |
 | **Pendant la voix** (`musique.pendant_voix_pct`) | Volume pendant que Runner parle (100 % = pas de baisse). |
 | **Sortie audio** (`sortie_audio`) | « Auto » = la sortie Windows du moment. |
@@ -212,7 +199,7 @@ Il faut l'adresse du **serveur IMAP** de la messagerie. Elle est indiquée dans 
 
 **Calibrer automatiquement (recommandé).** Une fenêtre guide en deux étapes : tu fais 5 doubles claps (le vrai geste qui lance Runner : le second clap d'un double sonne souvent différemment), puis tu parles normalement pendant 8 s. Runner part des **valeurs par défaut** et ne les change que si c'est nécessaire, en gardant toujours une large marge : un réglage que tes claps ne passent pas est assoupli (moitié du clap le moins marqué) ; si des sons de ta voix passent, il resserre un réglage à la fois, celui qui écarte le plus ta voix, sans jamais s'approcher à moins de la moitié de tes claps. Les claps du calibrage, tapés au même endroit, se ressemblent plus que les vrais : cette marge évite de rater un clap tapé plus loin ou de biais. Le bilan indique combien de doubles claps sont reconnus sur 5 (et de claps sur 10 : un clap oublié ou trop faible compte comme raté) et combien de sons de ta voix seraient pris pour un clap. « Appliquer » remplit les réglages : pense ensuite à enregistrer. Pendant le calibrage, le Runner en arrière-plan est en pause.
 
-**Valeurs par défaut** remet les six réglages d'origine. **Mode réglage** ouvre une fenêtre de test : chaque son fort entendu s'affiche avec ses mesures, en vert ce qui passe et en rouge ce qui fait refuser le son, et les doubles claps sont signalés. **Rien n'est lancé.** Les curseurs de la page s'appliquent en direct pendant le test : pratique pour voir l'effet d'un réglage. Le Runner en arrière-plan est en pause pendant ce temps.
+**Valeurs par défaut** remet les six réglages d'origine. **Mode réglage** ouvre une fenêtre de test : chaque son fort entendu s'affiche avec ses mesures, en vert ce qui passe et en rouge ce qui fait refuser le son, et les doubles claps sont signalés. **Rien n'est lancé.** Les curseurs de la page s'appliquent en direct pendant le test : pratique pour voir l'effet d'un réglage. Le Runner en arrière-plan est en pause pendant ce temps. Le calibrage et le mode réglage utilisent tous deux le micro : un seul des deux peut être ouvert à la fois.
 
 Si le micro n'entend pas les claps, désactive la **réduction de bruit** de son pilote : elle les efface souvent.
 
@@ -227,7 +214,7 @@ Si le micro n'entend pas les claps, désactive la **réduction de bruit** de son
 | **Activer le point d'accès Wi-Fi du PC au lancement de Runner** (`systeme.point_acces`) | Partage la connexion du PC pour les LED. Rien n'est touché s'il est déjà actif. |
 | **Attente max avant lancement** (`systeme.attente_max`) | Temps maximal d'attente de la voix et des LED. |
 | **Arrêt de l'écoute sans clap** (`systeme.ecoute_max_min`) | Fermeture du micro sans double clap (0 = jamais). |
-| **Raccourci clavier** (`systeme.raccourci`) | Déclenche Runner comme un double clap : Ctrl + Alt + R, Ctrl + Alt + Espace, Ctrl + Maj + R, Win + Alt + R, Ctrl + Alt + F12, ou aucun. Il reste actif après la fermeture du micro et après un lancement (pour relancer Runner), sans rien consommer. Il ne marche que si Runner tourne : coche « Lancer Runner à l'ouverture de session » (Runner démarre alors aussi tout de suite, à l'enregistrement). |
+| **Raccourci clavier** (`systeme.raccourci`) | Déclenche Runner comme un double clap : Ctrl + Alt + R, Ctrl + Alt + Espace, Ctrl + Maj + R, Win + Alt + R, Ctrl + Alt + F12, ou aucun. Il reste actif après la fermeture du micro et après un lancement (pour relancer Runner), sans rien consommer. Il ne marche que si Runner tourne : coche « Lancer Runner à l'ouverture de session » (Runner démarre alors aussi tout de suite, à l'enregistrement). Pendant un test (« Tester tout », calibrage, mode réglage), le Runner en arrière-plan prête son raccourci au test, puis le reprend. |
 
 **Conseil :** dans *Paramètres › Point d'accès sans fil mobile*, désactive l'économie d'énergie, sinon Windows coupe le point d'accès quand rien n'y est connecté.
 
@@ -237,7 +224,7 @@ Les raccourcis (Bureau et démarrage) sont vérifiés et réparés à chaque dé
 
 Bouton **Désinstaller Runner…** (section Désinstallation), ou double-clic sur `desinstaller.bat` dans le dossier de Runner. Rien n'est supprimé avant ta confirmation. Sont retirés :
 - Runner s'il tourne ;
-- les connexions Google, **révoquées chez Google**, puis tous les mots de passe et jetons `Runner:…` du Gestionnaire d'identification ;
+- tous les mots de passe `Runner:…` du Gestionnaire d'identification ;
 - la tâche planifiée `Runner\Reveil` (et son dossier « Runner » dans le Planificateur de tâches), les raccourcis du Bureau et du Démarrage ;
 - les fichiers temporaires `runner_*` ;
 - les fichiers de Runner (réglages, journal, analyses des musiques…) puis son dossier ;
@@ -263,8 +250,6 @@ Tout est noté dans `runner.log` : déclenchements, apps, LED, alertes (en jaune
 - **Contenu personnel :** ville, adresse des LED, lien de l'emploi du temps, adresses mail. **Ne le partage pas tel quel.** Les mots de passe n'y sont jamais.
 
 **Valeurs de départ** (avant tout réglage) : micro par défaut de Windows, pas de musique, pas de ville (la météo est sautée), LED et point d'accès Wi-Fi désactivés, et une seule appli : le navigateur (Chrome s'il est installé, sinon Edge) en plein écran sur l'écran principal.
-
-**`google_client.json`** (optionnel) : ton ID client Google, pour la connexion Gmail par Google. Ne le publie pas en ligne ; tu peux le donner à des amis.
 
 **`installation.json`** : ce que `installer.bat` a lui-même installé (Python, bibliothèques), pour que la désinstallation ne retire que cela.
 

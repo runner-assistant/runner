@@ -23,6 +23,7 @@ musiques/
 # Fichiers personnels
 RUNNER_NOTES.md
 MISES_A_JOUR_GITHUB.md
+connexion_google_sauvegarde.py
 
 # Système
 Thumbs.db

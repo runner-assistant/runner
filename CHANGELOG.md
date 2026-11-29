@@ -4,6 +4,24 @@ Le numéro de version suit la forme `majeure.mineure.correctif` : un correctif n
 défauts, une version mineure ajoute des fonctions, une version majeure change le fonctionnement.
 La version installée est affichée en bas du menu de la fenêtre de réglages.
 
+## 1.1.0
+
+**Corrections**
+- Les petites fenêtres de choix (position d'une appli, onglets, couleur, autres cas des phrases) s'ouvrent devant la fenêtre de réglages, et ne l'empêchent plus de se fermer avec la croix. Un clic à côté les ferme.
+- Une phrase contenant une accolade seule (« { » ou « } ») ne fait plus planter la préparation de la phrase ; seules les variables prévues (`{heure}`, `{ville}`…) sont remplacées.
+- La voix de secours de Windows marche avec les apostrophes typographiques (« c’est »), qui cassaient la commande qui la fabrique.
+- « Tester tout » peut utiliser le raccourci clavier même quand Runner tourne en arrière-plan : celui-ci le lui prête pendant le test.
+- Les fenêtres de calibrage et de mode réglage s'ouvrent devant la fenêtre de réglages et ne la bloquent plus ; une seule des deux à la fois (elles utilisent le micro).
+- Une musique supprimée ou déplacée est signalée (« ⚠ Fichier introuvable ») au lieu de remplir le journal toutes les secondes.
+
+**Fenêtre de réglages**
+- Fermer avec des réglages non enregistrés propose de les enregistrer ; **Ctrl + S** enregistre.
+- Deux comptes mail avec la même adresse sont signalés, et l'enregistrement est refusé tant que le doublon reste.
+
+**Mails**
+- Mot de passe validé par **Entrée** ou **Connecter** : Runner essaie la connexion tout de suite et affiche le résultat sous la ligne et en bas de la fenêtre (« ✓ connecté · 3 nouveaux », ou ce qui ne va pas, en clair : case vide, serveur introuvable, mot de passe refusé…). Seul un mot de passe qui marche est gardé ; plus besoin d'enregistrer puis de tester.
+- La connexion « Se connecter avec Google » est retirée pour l'instant (trop complexe à préparer) : Gmail passe par un mot de passe d'application. Un compte Gmail connecté par Google devient un compte Gmail en IMAP : il suffit d'y coller un mot de passe d'application.
+
 ## 1.0.0 — première version publique
 
 **Lancement**

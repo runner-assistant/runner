@@ -26,6 +26,7 @@ import base64
 import builtins
 import logging
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -48,7 +49,7 @@ except ImportError as e:                         # souvent après une mise à jo
         _f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  ERROR   [démarrage]  {_msg}\n")
     raise
 
-VERSION = "1.0.0"                                # version de Runner (voir CHANGELOG.md)
+VERSION = "1.1.0"                                # version de Runner (voir CHANGELOG.md)
 DOSSIER = os.path.dirname(os.path.abspath(__file__))
 FICHIER_LOG = os.path.join(DOSSIER, "runner.log")
 _log = logging.getLogger("runner")
@@ -109,8 +110,9 @@ def powershell(script, timeout=30):
 
 
 def ps_texte(texte):
-    """Texte entre apostrophes pour PowerShell (une apostrophe s'y écrit deux fois)."""
-    return "'" + str(texte).replace("'", "''") + "'"
+    """Texte entre apostrophes pour PowerShell. Une apostrophe s'y écrit deux fois, y compris les
+    apostrophes typographiques (’ ‘ ‚ ‛), que PowerShell prend aussi pour des fins de texte."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(texte)) + "'"
 
 
 def lancement_en_cours():
@@ -186,9 +188,9 @@ DEFAUT = {
                 "jusqu_a_la_fin": True,     # sinon : arrêt après 'duree_max_s', en fondu
                 "duree_max_s": 60, "fondu_fin_s": 3.0},
     "sortie_audio": "",          # "" = sortie Windows actuelle, sinon (début du) nom de la sortie
-    # Emploi du temps (lien .ics) et mails : Gmail par « Se connecter avec Google », autres boîtes
-    # en IMAP. Mots de passe et jetons dans le Gestionnaire d'identification de Windows,
-    # jamais dans ce fichier.
+    # Emploi du temps (lien ou fichier .ics) et mails : toutes les boîtes en IMAP (Gmail avec un
+    # mot de passe d'application). Mots de passe dans le Gestionnaire d'identification de
+    # Windows, jamais dans ce fichier.
     "infos": {"agenda": {"actif": False, "lien": ""},
               "mails": {"actif": False, "comptes": []},
               "ouvrir_webmail": True,       # onglet du webmail ajouté dans le navigateur
@@ -318,6 +320,13 @@ def charger_config():
     _fusionner(cfg, fichier)
     cfg["apps"] = [a for a in cfg["apps"] if isinstance(a, dict) and isinstance(a.get("exe"), str)]
 
+    # Comptes « Se connecter avec Google » (retiré en 1.1.0) : deviennent des comptes Gmail en
+    # IMAP ; il ne reste qu'à y coller un mot de passe d'application
+    for c in cfg["infos"]["mails"].get("comptes", []):
+        if isinstance(c, dict) and c.pop("type", None) == "gmail":
+            c["serveur"] = "imap.gmail.com"
+            print(f"Gmail « {c.get('adresse', '')} » : la connexion Google n'existe plus, colle un mot de "
+                  "passe d'application dans la page Infos")
     v = cfg["voix"]
     for nom_partie, defaut_partie in DEFAUT["voix"]["parties"].items():   # parties manquantes
         p = v["parties"].get(nom_partie)
@@ -351,8 +360,9 @@ def chemin(fichier):
     return None
 
 
-def chemin_musique(fichier):
-    """Retrouve la musique même si elle a été déplacée dans 'musiques' (ou en sortie)."""
+def chemin_musique(fichier, silencieux=False):
+    """Retrouve la musique même si elle a été déplacée dans 'musiques' (ou en sortie).
+    silencieux : pas de ligne dans le journal si elle est introuvable (vérifications de la fenêtre)."""
     if not fichier:
         return None
     nom = os.path.basename(fichier)
@@ -360,7 +370,8 @@ def chemin_musique(fichier):
         trouve = chemin(essai)
         if trouve:
             return trouve
-    print(f"Musique introuvable : {fichier}")
+    if not silencieux:
+        print(f"Musique introuvable : {fichier}")
     return None
 
 
@@ -558,32 +569,48 @@ def touches_raccourci(texte):
 
 
 def ecouter_raccourci():
-    """Enregistre le raccourci global qui déclenche Runner. True s'il est actif."""
+    """Raccourci global qui déclenche Runner. Pendant un test (autre processus en pause), il est
+    libéré pour que le test puisse le prendre, puis repris ensuite : la vérification se fait
+    toutes les 0,5 s, sans calcul. True si le raccourci est réglé (actif, ou en attente de
+    l'être)."""
     texte = CFG["systeme"].get("raccourci", "")
     combo = touches_raccourci(texte)
     if not combo:
         return False
-    pret, res = threading.Event(), {}
+    nom = RACCOURCIS.get(texte, texte)
+    pret, etat = threading.Event(), {"annonce": False}
 
     def boucle():                                # le raccourci appartient à ce fil
-        res["ok"] = bool(user32.RegisterHotKey(None, 100, combo[0] | 0x4000, combo[1]))   # sans répétition
-        pret.set()
-        msg = wintypes.MSG()
-        while res["ok"] and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312 and msg.wParam == 100:
-                if ecoute_en_pause():
-                    print("Raccourci ignoré : un test est en cours")
-                else:
-                    DECLENCHE.set()
+        user32.SetTimer(None, 0, 500, None)      # réveil toutes les 0,5 s (WM_TIMER)
+        actif, debut, msg = False, time.time(), wintypes.MSG()
+        while True:
+            voulu = not ecoute_en_pause()
+            if voulu and not actif:
+                actif = bool(user32.RegisterHotKey(None, 100, combo[0] | 0x4000, combo[1]))  # sans répétition
+                if actif:
+                    if etat["annonce"]:          # obtenu après coup (fin d'un test, autre appli fermée)
+                        print(f"Raccourci {nom} actif")
+                    etat["ok"] = True
+                    pret.set()
+            elif not voulu and actif:            # un test commence : on lui laisse le raccourci
+                user32.UnregisterHotKey(None, 100)
+                actif = False
+            if not pret.is_set() and time.time() - debut > 1.5:
+                pret.set()
+            if user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
+                break
+            if msg.message == 0x0312 and msg.wParam == 100:      # WM_HOTKEY
+                DECLENCHE.set()
 
     threading.Thread(target=boucle, daemon=True).start()
     pret.wait(2)
-    nom = RACCOURCIS.get(texte, texte)
-    if res.get("ok"):
+    etat["annonce"] = True
+    if etat.get("ok"):
         print(f"Raccourci {nom} actif")
     else:
-        print(f"Raccourci {nom} indisponible : déjà utilisé par une autre application (ou par Runner en arrière-plan)")
-    return res.get("ok", False)
+        print(f"Raccourci {nom} indisponible pour l'instant : déjà utilisé par une autre application "
+              "(ou par Runner en arrière-plan). Nouvel essai toutes les 0,5 s")
+    return True
 
 
 # ------------------------------- LED Govee -------------------------------
@@ -1334,18 +1361,17 @@ def identifiants_runner():
         ctypes.windll.advapi32.CredFree(liste)
 
 
+def oublier_jetons_google():
+    """Efface les jetons de l'ancienne connexion Google (retirée en 1.1.0) restés dans Windows."""
+    for cible in identifiants_runner():
+        if cible.lower().startswith("runner:google:"):
+            ctypes.windll.advapi32.CredDeleteW(cible, 1, 0)
+
+
 def desinstaller():
-    """Partie Python de la désinstallation (appelée par desinstaller.ps1) : les connexions Google
-    sont révoquées chez Google, puis tous les identifiants Runner sont effacés de Windows. Le
-    reste (processus, tâche planifiée, raccourcis, fichiers) est fait par desinstaller.ps1, qui
-    sait le faire même sans Python."""
-    for c in CFG["infos"]["mails"].get("comptes", []):
-        if c.get("type") == "gmail" and c.get("adresse"):
-            try:
-                deconnecter_google(c["adresse"])
-                builtins.print(f"Connexion Google de {c['adresse']} révoquée")
-            except Exception as e:
-                builtins.print(f"Révocation Google de {c['adresse']} impossible ({e})")
+    """Partie Python de la désinstallation (appelée par desinstaller.ps1) : tous les identifiants
+    Runner sont effacés de Windows. Le reste (processus, tâche planifiée, raccourcis, fichiers)
+    est fait par desinstaller.ps1, qui sait le faire même sans Python."""
     for cible in identifiants_runner():
         ctypes.windll.advapi32.CredDeleteW(cible, 1, 0)
         builtins.print(f"Identifiant effacé : {cible}")
@@ -1395,14 +1421,25 @@ def lire_boite(compte, mot_de_passe=None):
         mdp = mdp.replace(" ", "")               # mot de passe d'application : sans les espaces
     depuis = depuis_dernier_lancement()
     jour = datetime.fromtimestamp(depuis)
-    with imaplib.IMAP4_SSL(compte["serveur"].strip(), 993, timeout=10) as imap:
+    serveur = compte["serveur"].strip()
+    # Erreurs de connexion traduites en clair (les serveurs répondent en anglais technique)
+    try:
+        imap = imaplib.IMAP4_SSL(serveur, 993, timeout=10)
+    except socket.gaierror as e:
+        raise OSError(f"serveur « {serveur} » introuvable : vérifie son adresse (ou la connexion Internet)") from e
+    except (TimeoutError, socket.timeout) as e:
+        raise OSError(f"le serveur « {serveur} » ne répond pas : adresse incorrecte, ou pas de connexion") from e
+    except ssl.SSLError as e:
+        raise OSError(f"connexion sécurisée refusée par « {serveur} » : est-ce bien un serveur IMAP ?") from e
+    except ConnectionError as e:
+        raise OSError(f"« {serveur} » refuse la connexion : est-ce bien un serveur IMAP ?") from e
+    with imap:
         try:
             imap.login(compte["adresse"].strip(), mdp)
         except imaplib.IMAP4.error as e:
-            if compte["serveur"].strip().lower() == "imap.gmail.com":
-                raise OSError("Gmail refuse ce mot de passe : il faut un mot de passe d'application "
-                              "(validation en deux étapes activée), pas le mot de passe du compte") from e
-            raise
+            if serveur.lower() == "imap.gmail.com":
+                raise OSError("Gmail refuse ce mot de passe : il faut un mot de passe d'application") from e
+            raise OSError("adresse ou mot de passe refusé par le serveur") from e
         imap.select("INBOX", readonly=True)
         total = len(imap.search(None, "UNSEEN")[1][0].split())
         # SINCE ne connaît que le jour : l'heure exacte d'arrivée est vérifiée ensuite
@@ -1423,174 +1460,20 @@ def lire_boite(compte, mot_de_passe=None):
     return {"non_lus": total, "nouveaux": len(nouveaux), "derniers": derniers}
 
 
-# Gmail par « Se connecter avec Google » (OAuth 2.0, méthode officielle de Google) : aucun mot de
-# passe dans Runner. Autorisation en LECTURE SEULE (gmail.readonly). Le jeton de renouvellement est
-# gardé dans le Gestionnaire d'identification de Windows, comme les mots de passe IMAP.
-# Il faut un « ID client OAuth » de type « Application de bureau » (fichier google_client.json).
-FICHIER_GOOGLE = os.path.join(DOSSIER, "google_client.json")
-PORTEE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
-API_GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
-_jetons = {}                                     # adresse -> (jeton d'accès, expiration)
-
-_PAGE_CONNEXION = """<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><title>Runner</title>
-<body style="background:#1f1e1d;color:#ecebe6;font:18px 'Segoe UI',sans-serif;display:flex;
-align-items:center;justify-content:center;height:90vh"><div style="text-align:center">
-<p style="font-size:26px">{titre}</p><p style="color:#9c9a92">{texte}</p></div></body></html>"""
-
-
-def client_google():
-    """(client_id, client_secret) du fichier téléchargé depuis Google Cloud."""
-    with open(FICHIER_GOOGLE, encoding="utf-8") as f:
-        d = json.load(f)
-    d = d.get("installed") or d.get("web") or d
-    return d["client_id"], d.get("client_secret", "")
-
-
-def _api(url, donnees=None, jeton=None):
-    """Requête HTTPS vers Google ; renvoie le JSON, ou lève OSError avec le message de Google."""
-    import urllib.error
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(donnees).encode() if donnees else None)
-    if jeton:
-        req.add_header("Authorization", f"Bearer {jeton}")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        try:
-            detail = json.load(e)
-            detail = detail.get("error_description") or detail.get("error", {})
-            detail = detail.get("message", detail) if isinstance(detail, dict) else detail
-        except Exception:
-            detail = e.reason
-        raise OSError(f"{e.code} {detail}") from None
-
-
-def connecter_google(attente=300):
-    """Ouvre la page de connexion Google dans le navigateur, attend l'autorisation et garde le
-    jeton dans Windows. Renvoie l'adresse Gmail connectée.
-    Flux « application de bureau » : redirection vers 127.0.0.1 + PKCE (recommandé par Google)."""
-    import hashlib
-    import http.server
-    import secrets
-    import webbrowser
-    client_id, secret = client_google()
-    verif = secrets.token_urlsafe(64)
-    defi = base64.urlsafe_b64encode(hashlib.sha256(verif.encode()).digest()).rstrip(b"=").decode()
-    etat, res = secrets.token_urlsafe(16), {}
-
-    class Reponse(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if q.get("state", [""])[0] == etat:
-                res.update({k: v[0] for k, v in q.items()})
-            ok = "code" in res
-            page = _PAGE_CONNEXION.format(
-                titre="Runner est connecté à Gmail ✓" if ok else "Connexion annulée",
-                texte="Tu peux fermer cet onglet." if ok else "Tu peux fermer cet onglet et réessayer depuis Runner.")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(page.encode())
-
-        def log_message(self, *_):
-            pass
-
-    serveur = http.server.HTTPServer(("127.0.0.1", 0), Reponse)
-    serveur.timeout = 1
-    redirection = f"http://127.0.0.1:{serveur.server_port}"
-    webbrowser.open("https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
-        "client_id": client_id, "redirect_uri": redirection, "response_type": "code",
-        "scope": PORTEE_GMAIL, "code_challenge": defi, "code_challenge_method": "S256",
-        "state": etat, "access_type": "offline", "prompt": "consent"}))
-    fin = time.time() + attente
-    try:
-        while "code" not in res and "error" not in res and time.time() < fin:
-            serveur.handle_request()
-    finally:
-        serveur.server_close()
-    if "error" in res:
-        raise OSError(f"autorisation refusée ({res['error']})")
-    if "code" not in res:
-        raise OSError("pas de réponse de Google (délai dépassé)")
-    jetons = _api("https://oauth2.googleapis.com/token", {
-        "code": res["code"], "client_id": client_id, "client_secret": secret, "code_verifier": verif,
-        "grant_type": "authorization_code", "redirect_uri": redirection})
-    if "refresh_token" not in jetons:
-        raise OSError("Google n'a pas fourni de jeton de renouvellement")
-    adresse = _api(f"{API_GMAIL}/profile", jeton=jetons["access_token"])["emailAddress"]
-    enregistrer_mot_de_passe(f"google:{adresse}", jetons["refresh_token"])
-    _jetons[adresse] = (jetons["access_token"], time.time() + int(jetons.get("expires_in", 3600)) - 60)
-    print(f"Gmail connecté : {adresse}")
-    return adresse
-
-
-def deconnecter_google(adresse):
-    """Révoque l'autorisation chez Google et oublie le jeton."""
-    jeton = lire_mot_de_passe(f"google:{adresse}")
-    if jeton:
-        try:
-            _api("https://oauth2.googleapis.com/revoke", {"token": jeton})
-        except OSError:
-            pass
-    oublier_mot_de_passe(f"google:{adresse}")
-    _jetons.pop(adresse, None)
-
-
-def jeton_google(adresse):
-    """Jeton d'accès valide (renouvelé tout seul, valable environ 1 h)."""
-    jeton, expiration = _jetons.get(adresse, (None, 0))
-    if jeton and time.time() < expiration:
-        return jeton
-    renouvellement = lire_mot_de_passe(f"google:{adresse}")
-    if not renouvellement:
-        raise OSError("compte Google non connecté (page Infos)")
-    client_id, secret = client_google()
-    try:
-        r = _api("https://oauth2.googleapis.com/token", {
-            "client_id": client_id, "client_secret": secret, "refresh_token": renouvellement,
-            "grant_type": "refresh_token"})
-    except OSError as e:
-        if "invalid_grant" in str(e) or "expired" in str(e).lower():
-            raise OSError("connexion Google expirée ou révoquée : reconnecte-toi (page Infos)") from None
-        raise
-    _jetons[adresse] = (r["access_token"], time.time() + int(r.get("expires_in", 3600)) - 60)
-    return r["access_token"]
-
-
-def lire_gmail(compte):
-    """Même résultat que lire_boite, par l'API Gmail en lecture seule."""
-    jeton = jeton_google(compte["adresse"])
-    non_lus = _api(f"{API_GMAIL}/labels/INBOX", jeton=jeton).get("messagesUnread", 0)
-    requete = f"is:unread in:inbox after:{int(depuis_dernier_lancement())}"
-    nouveaux = _api(f"{API_GMAIL}/messages?" + urllib.parse.urlencode({"q": requete, "maxResults": MAX_NOUVEAUX + 1}),
-                    jeton=jeton).get("messages", [])
-    liste = nouveaux[:5]
-    from email.utils import parseaddr
-    derniers = []
-    for m in liste:
-        d = _api(f"{API_GMAIL}/messages/{m['id']}?format=metadata&metadataHeaders=From&metadataHeaders=Subject",
-                 jeton=jeton)
-        entetes = {h["name"].lower(): h["value"] for h in d.get("payload", {}).get("headers", [])}
-        nom, adresse = parseaddr(entetes.get("from", ""))
-        derniers.append((nom or adresse, entetes.get("subject") or "(sans objet)"))
-    return {"non_lus": non_lus, "nouveaux": len(nouveaux), "derniers": derniers}
-
-
 _mails = {"t": 0, "val": None}
 
 
 def etat_mails(rafraichir=True):
     """{nom du compte: résultat de lire_boite ou message d'erreur} ; relu au plus toutes les 5 min."""
     m = CFG["infos"]["mails"]
-    comptes = [c for c in m.get("comptes", []) if c.get("actif", True) and c.get("adresse")
-               and (c.get("type") == "gmail" or c.get("serveur"))]
+    comptes = [c for c in m.get("comptes", []) if c.get("actif", True) and c.get("adresse") and c.get("serveur")]
     if not (m.get("actif") and comptes):
         return {}
     if rafraichir and time.time() - _mails["t"] > 300:
         res = {}
         for c in comptes:
             try:
-                res[c.get("nom") or c["adresse"]] = lire_gmail(c) if c.get("type") == "gmail" else lire_boite(c)
+                res[c.get("nom") or c["adresse"]] = lire_boite(c)
             except Exception as e:
                 res[c.get("nom") or c["adresse"]] = f"{e}"
                 print(f"Mails « {c.get('nom') or c['adresse']} » indisponibles : {e}")
@@ -1632,6 +1515,13 @@ def ouvrir_recap():
 
 
 PARTIES = ["accueil", "heure", "meteo", "cours", "mails", "fin"]
+
+
+def remplir(modele, infos):
+    """Remplace chaque {variable} du texte par sa valeur (vide si elle est inconnue). Tout le reste
+    est gardé tel quel, accolades seules comprises : un texte tapé ne peut ni planter, ni lire
+    autre chose que les variables prévues."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(infos.get(m.group(1), "")), modele)
 
 
 def texte_phrase(m=False, apercu=False, rafraichir=True):
@@ -1680,8 +1570,7 @@ def texte_phrase(m=False, apercu=False, rafraichir=True):
         if nom == "cours" and infos.get("cours_etat") in ("aucun", "fini"):
             texte = p.get(infos["cours_etat"], "")
         if p.get("actif") and texte.strip() and besoin.get(nom, "heure") in infos:
-            morceaux.append(texte.strip().format_map(
-                type("D", (dict,), {"__missing__": lambda s, k: ""})(infos)))
+            morceaux.append(remplir(texte.strip(), infos))
     return " ".join(morceaux)
 
 
